@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -101,6 +103,96 @@ void main() {
     final value = find.textContaining('15.000.000,00');
     final title = find.text('Premiações');
     expect(tester.getTopRight(value).dx, tester.getTopRight(title).dx);
+  });
+
+  testWidgets('returning from background loads an expired result again', (
+    tester,
+  ) async {
+    var body = _latest;
+    var requests = 0;
+    final service = LoteriaService(
+      client: MockClient((_) async {
+        requests++;
+        return http.Response(body, 200);
+      }),
+      validadeCache: Duration.zero,
+    );
+    await tester.pumpWidget(MaterialApp(home: HomeScreen(service: service)));
+    await tester.pumpAndSettle();
+    expect(find.text('Concurso 3099'), findsOneWidget);
+
+    body = _caixaLatest;
+    final requestsBefore = requests;
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pumpAndSettle();
+
+    expect(find.text('Concurso 3100'), findsOneWidget);
+    expect(requests, requestsBefore + 1);
+  });
+
+  testWidgets('no winner is announced before the prizes are published', (
+    tester,
+  ) async {
+    await _pumpHome(
+      tester,
+      (_) async => http.Response(
+        '{"numero":3100,"dataApuracao":"01/01/2027",'
+        '"listaDezenas":["07","09"],"listaRateioPremio":[],'
+        '"acumulado":false}',
+        200,
+      ),
+    );
+
+    expect(find.text('Concurso 3100'), findsOneWidget);
+    expect(find.text('Teve ganhador'), findsNothing);
+    expect(find.text('Acumulou'), findsNothing);
+  });
+
+  testWidgets('repeated failed refreshes do not queue warnings', (
+    tester,
+  ) async {
+    var online = true;
+    await _pumpHome(tester, (_) async {
+      if (!online) throw http.ClientException('offline');
+      return http.Response(_latest, 200);
+    });
+
+    online = false;
+    for (var i = 0; i < 3; i++) {
+      await tester.tap(find.byTooltip('Atualizar'));
+      await tester.pumpAndSettle();
+    }
+    // One warning lasts 4 seconds; queued ones would still be showing.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('about dialog shows the author and the pubspec version', (
+    tester,
+  ) async {
+    await _pumpHome(tester, (_) async => http.Response(_latest, 200));
+    await tester.tap(find.byTooltip('Sobre'));
+    await tester.pumpAndSettle();
+
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    final version = RegExp(
+      r'^version: ([^+\s]+)',
+      multiLine: true,
+    ).firstMatch(pubspec)!.group(1);
+    expect(find.text('Versão $version'), findsOneWidget);
+    expect(find.textContaining('Jean Carlos'), findsOneWidget);
+    expect(find.text('Ver no GitHub'), findsOneWidget);
   });
 
   test('Caixa is preferred and its fields are mapped', () async {

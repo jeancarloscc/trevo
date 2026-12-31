@@ -47,7 +47,7 @@ class LoteriaService {
   /// Por quanto tempo o *último* resultado de uma modalidade é considerado
   /// fresco. Sorteios saem no máximo uma vez por dia, então alguns minutos
   /// são conservadores o bastante para não exibir um concurso vencido.
-  static const Duration validadeCache = Duration(minutes: 5);
+  final Duration validadeCache;
 
   /// Cliente HTTP injetável — facilita testes e reaproveitamento de conexão.
   final http.Client _client;
@@ -55,7 +55,10 @@ class LoteriaService {
   /// Cache em memória, indexado por modalidade + concurso.
   final Map<String, _EntradaCache> _cache = {};
 
-  LoteriaService({http.Client? client}) : _client = client ?? http.Client();
+  LoteriaService({
+    http.Client? client,
+    this.validadeCache = const Duration(minutes: 5),
+  }) : _client = client ?? http.Client();
 
   /// Monta a chave do cache. O último resultado e um concurso específico
   /// são entradas distintas, mesmo quando apontam para o mesmo sorteio.

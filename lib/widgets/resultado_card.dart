@@ -102,7 +102,10 @@ class ResultadoCard extends StatelessWidget {
             Text(jogo.data, style: _metadataStyle(theme)),
           ],
         ),
-        _buildStatusAcumulo(theme),
+        // Right after a draw the numbers may come before the prizes; until
+        // then, "not accumulated" does not mean that someone won.
+        if (jogo.acumulou || jogo.premiacoes.any((p) => p.ganhadores > 0))
+          _buildStatusAcumulo(theme),
       ],
     );
   }

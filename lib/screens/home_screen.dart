@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../config/app_theme.dart';
 import '../config/loteria_config.dart';
@@ -8,6 +9,9 @@ import '../services/loteria_service.dart';
 import '../widgets/mensagem_erro.dart';
 import '../widgets/resultado_card.dart';
 import '../widgets/resultado_skeleton.dart';
+
+/// Shown in the "Sobre" dialog; a test keeps it equal to pubspec.yaml.
+const appVersion = '2.1.0';
 
 /// Tela principal do app. Permite alternar entre as modalidades populares
 /// através de uma [NavigationBar] e consultar tanto o último resultado
@@ -38,14 +42,20 @@ class _HomeScreenState extends State<HomeScreen> {
   /// uma nova requisição a cada rebuild.
   late Future<JogoLoteria> _futureResultado;
 
+  late final AppLifecycleListener _lifecycleListener;
+
   @override
   void initState() {
     super.initState();
     _carregarResultado();
+    // The app can stay in memory for days; the cache decides whether coming
+    // back to it needs a new request.
+    _lifecycleListener = AppLifecycleListener(onShow: _carregarResultado);
   }
 
   @override
   void dispose() {
+    _lifecycleListener.dispose();
     // Um serviço injetado pertence a quem o criou; só fechamos o nosso.
     if (widget.service == null) _service.dispose();
     super.dispose();
@@ -76,9 +86,9 @@ class _HomeScreenState extends State<HomeScreen> {
     return future.then((_) {}).catchError((Object erro) {
       if (!mounted || future != _futureResultado) return;
       if (_resultadoAnterior() == null) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(erro.toString())));
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(erro.toString())));
     });
   }
 
@@ -166,6 +176,58 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  void _abrirSobre() {
+    showDialog<void>(
+      context: context,
+      builder: (context) {
+        final theme = Theme.of(context);
+
+        return AlertDialog(
+          scrollable: true,
+          title: const Text('Trevo'),
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Versão $appVersion',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  fontFeatures: tabularFigures,
+                ),
+              ),
+              const SizedBox(height: Spacing.lg),
+              Text(
+                'Desenvolvido por Jean Carlos',
+                style: theme.textTheme.bodyLarge,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: _abrirRepositorio,
+              child: const Text('Ver no GitHub'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Fechar'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _abrirRepositorio() async {
+    final opened = await launchUrl(
+      Uri.parse('https://github.com/jeancarloscc/trevo'),
+      mode: LaunchMode.externalApplication,
+    );
+    if (opened || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Não foi possível abrir o navegador.')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final loteriaAtual = loteriasDisponiveis[_indiceAtual];
@@ -198,6 +260,11 @@ class _HomeScreenState extends State<HomeScreen> {
             icon: const Icon(Icons.refresh_rounded),
             // Atualizar é um pedido explícito de dados novos: ignora o cache.
             onPressed: () => _carregarResultado(forcarAtualizacao: true),
+          ),
+          IconButton(
+            tooltip: 'Sobre',
+            icon: const Icon(Icons.info_outline_rounded),
+            onPressed: _abrirSobre,
           ),
         ],
       ),
