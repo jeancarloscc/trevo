@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../config/app_theme.dart';
+
 /// Estado visual amigável exibido quando a requisição falha, com um botão
 /// para tentar novamente.
 class MensagemErro extends StatelessWidget {
@@ -26,22 +28,24 @@ class MensagemErro extends StatelessWidget {
           constraints: BoxConstraints(minHeight: constraints.maxHeight),
           child: Center(
             child: Padding(
-              padding: const EdgeInsets.all(32),
+              padding: const EdgeInsets.all(Spacing.xl),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
                     Icons.cloud_off_rounded,
-                    size: 64,
-                    color: theme.colorScheme.error,
+                    size: 32,
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: Spacing.lg),
                   Text(
-                    'Ops! Algo deu errado',
-                    style: theme.textTheme.titleLarge,
+                    'Não foi possível carregar o resultado',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                     textAlign: TextAlign.center,
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: Spacing.sm),
                   Text(
                     mensagem,
                     style: theme.textTheme.bodyMedium?.copyWith(
@@ -49,7 +53,7 @@ class MensagemErro extends StatelessWidget {
                     ),
                     textAlign: TextAlign.center,
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: Spacing.xl),
                   FilledButton.icon(
                     onPressed: onTentarNovamente,
                     icon: const Icon(Icons.refresh_rounded),

@@ -24,39 +24,38 @@ class _EntradaCache {
   const _EntradaCache(this.jogo, this.gravadoEm);
 }
 
-/// Serviço responsável por consultar a API pública de loterias
-/// (projeto baseado no de Guto Alves: loteriascaixa-api).
+/// Serviço responsável por consultar os resultados das loterias.
 ///
-/// Endpoint utilizado:
-///   GET {baseUrl}/{loteria}/latest  -> último resultado da modalidade
+/// A fonte principal é a API da Caixa ([caixaUrl]), onde o resultado sai
+/// primeiro. Ela não tem documentação pública e pode mudar ou bloquear
+/// acessos; se falhar, usamos a API comunitária ([baseUrl], projeto baseado
+/// no de Guto Alves: loteriascaixa-api), que pode atrasar horas.
 ///
 /// Os resultados ficam em um cache em memória porque a API não envia
 /// nenhum header `Cache-Control` — sem isso, cada troca de aba na UI
 /// refaria a requisição inteira e o usuário veria um spinner a cada
 /// interação, mesmo com os dados já em mãos.
 class LoteriaService {
-  /// URL base da API pública. Caso o projeto seja hospedado em outro lugar
+  /// URL base da API oficial da Caixa.
+  static const String caixaUrl =
+      'https://servicebus2.caixa.gov.br/portaldeloterias/api';
+
+  /// URL base da API comunitária, usada como reserva. Caso o projeto seja hospedado em outro lugar
   /// (Glitch, Render, etc.), basta trocar este valor.
   static const String baseUrl = 'https://loteriascaixa-api.herokuapp.com/api';
 
   /// Por quanto tempo o *último* resultado de uma modalidade é considerado
   /// fresco. Sorteios saem no máximo uma vez por dia, então alguns minutos
   /// são conservadores o bastante para não exibir um concurso vencido.
-  static const Duration validadeCachePadrao = Duration(minutes: 5);
+  static const Duration validadeCache = Duration(minutes: 5);
 
   /// Cliente HTTP injetável — facilita testes e reaproveitamento de conexão.
   final http.Client _client;
 
-  /// Janela de validade das entradas de "último resultado".
-  final Duration validadeCache;
-
   /// Cache em memória, indexado por modalidade + concurso.
   final Map<String, _EntradaCache> _cache = {};
 
-  LoteriaService({
-    http.Client? client,
-    this.validadeCache = validadeCachePadrao,
-  }) : _client = client ?? http.Client();
+  LoteriaService({http.Client? client}) : _client = client ?? http.Client();
 
   /// Monta a chave do cache. O último resultado e um concurso específico
   /// são entradas distintas, mesmo quando apontam para o mesmo sorteio.
@@ -87,22 +86,12 @@ class LoteriaService {
     return idade < validadeCache ? entrada.jogo : null;
   }
 
-  /// Descarta todas as entradas do cache.
-  void limparCache() => _cache.clear();
-
-  /// Busca o resultado mais recente de uma modalidade.
-  ///
-  /// Atalho para [buscarResultado] sem informar o número do concurso.
-  Future<JogoLoteria> buscarUltimoResultado(String loteria) {
-    return buscarResultado(loteria);
-  }
-
   /// Busca o resultado de uma modalidade.
   ///
   /// [loteria] é o slug dinâmico da modalidade (ex.: "megasena",
   /// "lotofacil", "lotomania", "quina"). Quando [concurso] é informado,
-  /// busca aquele concurso específico (`/{loteria}/{concurso}`); caso
-  /// contrário, busca o último resultado (`/{loteria}/latest`).
+  /// busca aquele concurso específico; caso contrário, busca o último
+  /// resultado.
   ///
   /// Quando há um resultado válido em cache, ele é devolvido sem tocar na
   /// rede. Use [forcarAtualizacao] (botão "Atualizar", pull-to-refresh) para
@@ -121,6 +110,55 @@ class LoteriaService {
       if (emCache != null) return emCache;
     }
 
+    JogoLoteria jogo;
+    try {
+      jogo = await _fetchFromCaixa(loteria, concurso);
+    } catch (_) {
+      // Any failure here, including an unexpected format, has a fallback.
+      jogo = await _fetchFromFallback(loteria, concurso);
+
+      // The fallback may lag behind: never replace a newer draw with an older.
+      final anterior = resultadoEmCache(
+        loteria,
+        concurso: concurso,
+        aceitarVencido: true,
+      );
+      if (anterior != null && anterior.concurso > jogo.concurso) {
+        return anterior;
+      }
+    }
+
+    // Só o caminho de sucesso alimenta o cache: um erro de rede não deve
+    // impedir a próxima tentativa de chegar até a API.
+    _cache[_chaveCache(loteria, concurso)] = _EntradaCache(
+      jogo,
+      DateTime.now(),
+    );
+    return jogo;
+  }
+
+  Future<JogoLoteria> _fetchFromCaixa(String loteria, int? concurso) async {
+    final response = await _client
+        .get(
+          Uri.parse(
+            '$caixaUrl/$loteria${concurso != null ? '/$concurso' : ''}',
+          ),
+          headers: {'Accept': 'application/json'},
+        )
+        // Short, so that a stuck server does not hold the fallback for long.
+        .timeout(const Duration(seconds: 5));
+
+    final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    if (response.statusCode != 200 ||
+        decoded is! Map<String, dynamic> ||
+        decoded['numero'] is! int ||
+        decoded['listaDezenas'] is! List) {
+      throw const FormatException('Unexpected response from Caixa');
+    }
+    return JogoLoteria.fromCaixaJson(decoded);
+  }
+
+  Future<JogoLoteria> _fetchFromFallback(String loteria, int? concurso) async {
     // Monta o caminho dinamicamente: número do concurso ou "latest".
     final caminho = concurso != null ? '$concurso' : 'latest';
     final uri = Uri.parse('$baseUrl/$loteria/$caminho');
@@ -136,14 +174,7 @@ class LoteriaService {
         final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
 
         if (decoded is Map<String, dynamic>) {
-          final jogo = JogoLoteria.fromJson(decoded);
-          // Só o caminho de sucesso alimenta o cache: um erro de rede não
-          // deve impedir a próxima tentativa de chegar até a API.
-          _cache[_chaveCache(loteria, concurso)] = _EntradaCache(
-            jogo,
-            DateTime.now(),
-          );
-          return jogo;
+          return JogoLoteria.fromJson(decoded);
         }
         throw const LoteriaException(
           'A resposta da API veio em um formato inesperado.',

@@ -54,16 +54,18 @@ lib/
 
 ## 🙏 Créditos e API
 
-Os resultados são obtidos da API pública **Loterias Caixa API**, criada por
-**Guto Alves**:
+Os resultados vêm da API do portal de loterias da **Caixa**. Se ela falhar, o
+app usa como reserva a API pública **Loterias Caixa API**, criada por
+**Guto Alves**, que pode demorar mais a publicar um resultado novo:
 
-- 📦 Repositório: <https://github.com/guto-alves/loterias-api>
-- 🌐 Base da API: `https://loteriascaixa-api.herokuapp.com/api`
-- 🔎 Endpoints usados:
+- 🌐 API principal: `https://servicebus2.caixa.gov.br/portaldeloterias/api`
+- 🛟 API reserva: `https://loteriascaixa-api.herokuapp.com/api`
+- 📦 Repositório da reserva: <https://github.com/guto-alves/loterias-api>
+- 🔎 Endpoints da reserva:
   - `GET /{loteria}/latest` — último resultado da modalidade
   - `GET /{loteria}/{concurso}` — resultado de um concurso específico
 
 Este app é um projeto independente e não possui vínculo oficial com a
-Caixa Econômica Federal nem com o autor da API. Todo o crédito pelos dados
-e pela API vai para o respectivo autor.
+Caixa Econômica Federal nem com o autor da API reserva. O crédito pelos dados
+e pelas APIs vai para os respectivos autores.
 

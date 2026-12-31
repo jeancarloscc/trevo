@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../config/app_theme.dart';
 import '../config/loteria_config.dart';
 import '../models/jogo_loteria.dart';
 import '../services/loteria_service.dart';
 import '../widgets/mensagem_erro.dart';
 import '../widgets/resultado_card.dart';
+import '../widgets/resultado_skeleton.dart';
 
 /// Tela principal do app. Permite alternar entre as modalidades populares
 /// através de uma [NavigationBar] e consultar tanto o último resultado
@@ -68,15 +70,30 @@ class _HomeScreenState extends State<HomeScreen> {
       _futureResultado = future;
     });
 
-    // O erro já é renderizado pelo FutureBuilder; aqui ele é apenas
-    // absorvido para que o refresh termine em vez de propagar a exceção.
-    return future.then((_) {}).catchError((_) {});
+    // O erro é absorvido para que o refresh termine. Sem cache, o
+    // FutureBuilder o renderiza; com cache, o resultado anterior continua na
+    // tela e o erro vira um aviso, salvo se o usuário já mudou de consulta.
+    return future.then((_) {}).catchError((Object erro) {
+      if (!mounted || future != _futureResultado) return;
+      if (_resultadoAnterior() == null) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(erro.toString())));
+    });
   }
+
+  /// Resultado em cache (mesmo vencido) da consulta atual, se houver.
+  JogoLoteria? _resultadoAnterior() => _service.resultadoEmCache(
+    loteriasDisponiveis[_indiceAtual].slug,
+    concurso: _concursoSelecionado,
+    aceitarVencido: true,
+  );
 
   /// Callback de troca de aba na barra inferior. Ao mudar de loteria,
   /// volta a exibir o último concurso (limpa o concurso selecionado).
   void _onItemSelecionado(int indice) {
     if (indice == _indiceAtual) return;
+    HapticFeedback.selectionClick();
     _indiceAtual = indice;
     _concursoSelecionado = null;
     _carregarResultado();
@@ -101,6 +118,12 @@ class _HomeScreenState extends State<HomeScreen> {
     final numero = await showDialog<int>(
       context: context,
       builder: (context) {
+        void submit() {
+          if (formKey.currentState!.validate()) {
+            Navigator.pop(context, int.parse(controller.text.trim()));
+          }
+        }
+
         return AlertDialog(
           title: Text('Consultar concurso · ${loteriaAtual.nome}'),
           content: Form(
@@ -123,11 +146,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 }
                 return null;
               },
-              onFieldSubmitted: (_) {
-                if (formKey.currentState!.validate()) {
-                  Navigator.pop(context, int.parse(controller.text.trim()));
-                }
-              },
+              onFieldSubmitted: (_) => submit(),
             ),
           ),
           actions: [
@@ -135,14 +154,7 @@ class _HomeScreenState extends State<HomeScreen> {
               onPressed: () => Navigator.pop(context),
               child: const Text('Cancelar'),
             ),
-            FilledButton(
-              onPressed: () {
-                if (formKey.currentState!.validate()) {
-                  Navigator.pop(context, int.parse(controller.text.trim()));
-                }
-              },
-              child: const Text('Buscar'),
-            ),
+            FilledButton(onPressed: submit, child: const Text('Buscar')),
           ],
         );
       },
@@ -157,16 +169,22 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final loteriaAtual = loteriasDisponiveis[_indiceAtual];
+    final scheme = Theme.of(context).colorScheme;
+    final accent = accentFor(loteriaAtual.cor, scheme);
 
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: loteriaAtual.cor,
-        foregroundColor: Colors.white,
         title: Row(
           children: [
-            const Icon(Icons.confirmation_num_outlined),
-            const SizedBox(width: 8),
-            Text(loteriaAtual.nome),
+            Icon(Icons.circle, size: 12, color: accent),
+            const SizedBox(width: Spacing.sm),
+            Flexible(
+              child: Text(
+                loteriaAtual.nome,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
           ],
         ),
         actions: [
@@ -183,108 +201,117 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          // Faixa indicando que um concurso específico está sendo exibido,
-          // com atalho para voltar ao último resultado.
-          if (_concursoSelecionado != null)
-            _buildBannerConcurso(loteriaAtual.cor),
-          Expanded(
-            child: RefreshIndicator(
-              color: loteriaAtual.cor,
-              // Repassa o Future da requisição para que o indicador continue
-              // girando até a resposta chegar, e força a ida à rede — um
-              // pull-to-refresh que devolvesse o cache não atualizaria nada.
-              onRefresh: () => _carregarResultado(forcarAtualizacao: true),
-              child: FutureBuilder<JogoLoteria>(
-                future: _futureResultado,
-                builder: (context, snapshot) {
-                  // Estado de carregamento. Se já temos um resultado desta
-                  // modalidade (mesmo vencido), ele continua na tela enquanto
-                  // a atualização roda — evita o "flash" de tela vazia.
-                  if (snapshot.connectionState == ConnectionState.waiting) {
-                    final anterior = _service.resultadoEmCache(
-                      loteriaAtual.slug,
-                      concurso: _concursoSelecionado,
-                      aceitarVencido: true,
-                    );
-
-                    if (anterior != null) {
-                      return ResultadoCard(
-                        jogo: anterior,
-                        nomeLoteria: loteriaAtual.nome,
-                        cor: loteriaAtual.cor,
-                      );
-                    }
-
-                    return Center(
-                      child: CircularProgressIndicator(color: loteriaAtual.cor),
-                    );
-                  }
-
-                  // Estado de erro: mensagem amigável com botão de retry.
-                  if (snapshot.hasError) {
-                    return MensagemErro(
-                      mensagem: snapshot.error.toString(),
-                      onTentarNovamente: () =>
-                          _carregarResultado(forcarAtualizacao: true),
-                    );
-                  }
-
-                  // Estado de sucesso: exibe o cartão com o resultado.
-                  if (snapshot.hasData) {
-                    return ResultadoCard(
-                      jogo: snapshot.data!,
-                      nomeLoteria: loteriaAtual.nome,
-                      cor: loteriaAtual.cor,
-                    );
-                  }
-
-                  // Estado residual (sem dados nem erro).
-                  return const SizedBox.shrink();
-                },
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: Column(
+          children: [
+            // Faixa indicando que um concurso específico está sendo exibido,
+            // com atalho para voltar ao último resultado.
+            if (_concursoSelecionado != null) _buildBannerConcurso(scheme),
+            Expanded(
+              child: RefreshIndicator(
+                color: accent,
+                // Repassa o Future da requisição para que o indicador continue
+                // girando até a resposta chegar, e força a ida à rede — um
+                // pull-to-refresh que devolvesse o cache não atualizaria nada.
+                onRefresh: () => _carregarResultado(forcarAtualizacao: true),
+                child: FutureBuilder<JogoLoteria>(
+                  future: _futureResultado,
+                  builder: (context, snapshot) => AnimatedSwitcher(
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 200),
+                    layoutBuilder: (current, previous) => Stack(
+                      fit: StackFit.expand,
+                      children: [...previous, ?current],
+                    ),
+                    child: _buildConteudo(snapshot, loteriaAtual),
+                  ),
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _indiceAtual,
-        onDestinationSelected: _onItemSelecionado,
-        destinations: loteriasDisponiveis
-            .map(
-              (l) => NavigationDestination(icon: Icon(l.icone), label: l.nome),
-            )
-            .toList(),
+      bottomNavigationBar: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: scheme.outlineVariant)),
+        ),
+        child: NavigationBar(
+          selectedIndex: _indiceAtual,
+          onDestinationSelected: _onItemSelecionado,
+          destinations: loteriasDisponiveis
+              .map(
+                (l) => NavigationDestination(
+                  icon: Icon(l.icone),
+                  selectedIcon: Icon(l.icone, color: accentFor(l.cor, scheme)),
+                  label: l.nome,
+                ),
+              )
+              .toList(),
+        ),
       ),
     );
   }
 
+  /// Conteúdo para o estado atual da busca. As chaves incluem a consulta para
+  /// que só a troca de loteria, concurso ou estado seja animada — atualizar o
+  /// mesmo concurso mantém a posição da rolagem.
+  Widget _buildConteudo(
+    AsyncSnapshot<JogoLoteria> snapshot,
+    LoteriaConfig loteria,
+  ) {
+    final consulta = '${loteria.slug}/$_concursoSelecionado';
+    final carregando = snapshot.connectionState == ConnectionState.waiting;
+
+    // Durante a atualização, ou se ela falhar, o resultado anterior desta
+    // consulta (mesmo vencido) continua na tela.
+    final jogo = carregando || snapshot.hasError
+        ? _resultadoAnterior()
+        : snapshot.data;
+    if (jogo != null) {
+      return ResultadoCard(
+        key: ValueKey('$consulta/resultado'),
+        jogo: jogo,
+        cor: loteria.cor,
+      );
+    }
+
+    // Estado de erro: mensagem amigável com botão de retry.
+    if (!carregando && snapshot.hasError) {
+      return MensagemErro(
+        key: ValueKey('$consulta/erro'),
+        mensagem: snapshot.error.toString(),
+        onTentarNovamente: () => _carregarResultado(forcarAtualizacao: true),
+      );
+    }
+
+    return ResultadoSkeleton(key: ValueKey('$consulta/carregando'));
+  }
+
   /// Banner exibido quando o usuário está visualizando um concurso
   /// específico (e não o último).
-  Widget _buildBannerConcurso(Color cor) {
-    return Material(
-      color: cor.withValues(alpha: 0.12),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(
-          children: [
-            Icon(Icons.history_rounded, size: 20, color: cor),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'Exibindo o concurso $_concursoSelecionado',
-                style: TextStyle(color: cor, fontWeight: FontWeight.w600),
-              ),
+  Widget _buildBannerConcurso(ColorScheme scheme) {
+    return Container(
+      color: scheme.surfaceContainerHighest,
+      padding: const EdgeInsets.only(left: Spacing.lg, right: Spacing.sm),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              'Exibindo o concurso $_concursoSelecionado',
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(fontFeatures: tabularFigures),
             ),
-            TextButton.icon(
-              onPressed: _voltarParaUltimo,
-              icon: const Icon(Icons.update_rounded, size: 18),
-              label: const Text('Ver último'),
-              style: TextButton.styleFrom(foregroundColor: cor),
-            ),
-          ],
-        ),
+          ),
+          TextButton(
+            onPressed: _voltarParaUltimo,
+            child: const Text('Ver último'),
+          ),
+        ],
       ),
     );
   }

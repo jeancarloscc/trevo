@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
-/// Círculo colorido que exibe uma dezena sorteada.
-///
-/// Recebe o [numero] (já formatado, ex.: "07") e a [cor] oficial da
-/// modalidade. Usa [CircleAvatar] com um leve gradiente e sombra para um
-/// visual mais moderno.
+import '../config/app_theme.dart';
+
+/// Círculo que exibe uma dezena sorteada, com a borda na cor da modalidade.
 class DezenaBall extends StatelessWidget {
+  static const double size = 48;
+
   final String numero;
   final Color cor;
 
@@ -13,32 +13,31 @@ class DezenaBall extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
     return Container(
-      width: 48,
-      height: 48,
+      width: size,
+      height: size,
+      padding: const EdgeInsets.all(8),
+      alignment: Alignment.center,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        // Gradiente sutil a partir da cor oficial para dar profundidade.
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [cor, Color.lerp(cor, Colors.black, 0.18)!],
+        color: theme.colorScheme.surface,
+        border: Border.all(
+          color: accentFor(cor, theme.colorScheme),
+          width: 1.5,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: cor.withValues(alpha: 0.35),
-            blurRadius: 6,
-            offset: const Offset(0, 3),
-          ),
-        ],
       ),
-      alignment: Alignment.center,
-      child: Text(
-        numero,
-        style: const TextStyle(
-          color: Colors.white,
-          fontWeight: FontWeight.bold,
-          fontSize: 18,
+      // Keeps the number inside the circle with enlarged system fonts.
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          numero,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            fontFeatures: tabularFigures,
+          ),
         ),
       ),
     );
